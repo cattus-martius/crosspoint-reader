@@ -12,6 +12,10 @@ class Txt {
   bool loaded = false;
   size_t fileSize = 0;
 
+  // Markdown support
+  bool isMdFile = false;
+  std::string mdCachePath;  // path to converted plain-text cache
+
  public:
   explicit Txt(std::string path, std::string cacheBasePath);
 

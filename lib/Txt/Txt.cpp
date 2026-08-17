@@ -3,12 +3,19 @@
 #include <FsHelpers.h>
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
+#include <MdPreprocessor.h>
 
 Txt::Txt(std::string path, std::string cacheBasePath)
     : filepath(std::move(path)), cacheBasePath(std::move(cacheBasePath)) {
   // Generate cache path from file path hash
   const size_t hash = std::hash<std::string>{}(filepath);
   cachePath = this->cacheBasePath + "/txt_" + std::to_string(hash);
+
+  // For .md files, read from converted plain-text cache instead of raw file
+  if (FsHelpers::hasMarkdownExtension(filepath)) {
+    isMdFile = true;
+    mdCachePath = cachePath + "/md_converted.txt";
+  }
 }
 
 bool Txt::load() {
@@ -19,6 +26,29 @@ bool Txt::load() {
   if (!Storage.exists(filepath.c_str())) {
     LOG_ERR("TXT", "File does not exist: %s", filepath.c_str());
     return false;
+  }
+
+  // For .md files: convert to plain text cache, then read cache size
+  if (isMdFile) {
+    setupCacheDir();
+    if (!MdPreprocessor::isCacheValid(filepath, mdCachePath)) {
+      LOG_DBG("TXT", "Converting MD → plain text: %s", filepath.c_str());
+      if (!MdPreprocessor::convert(filepath, mdCachePath)) {
+        LOG_ERR("TXT", "MD conversion failed, falling back to raw file");
+        isMdFile = false;  // fallback: read raw .md as plain text
+      }
+    }
+    const std::string& readPath = isMdFile ? mdCachePath : filepath;
+    HalFile file;
+    if (!Storage.openFileForRead("TXT", readPath, file)) {
+      LOG_ERR("TXT", "Failed to open file: %s", readPath.c_str());
+      return false;
+    }
+    fileSize = file.size();
+    file.close();
+    loaded = true;
+    LOG_DBG("TXT", "Loaded MD file: %s (%zu bytes converted)", filepath.c_str(), fileSize);
+    return true;
   }
 
   HalFile file;
@@ -175,8 +205,10 @@ bool Txt::readContent(uint8_t* buffer, size_t offset, size_t length) const {
     return false;
   }
 
+  const std::string& readPath = isMdFile ? mdCachePath : filepath;
+
   HalFile file;
-  if (!Storage.openFileForRead("TXT", filepath, file)) {
+  if (!Storage.openFileForRead("TXT", readPath, file)) {
     return false;
   }
 
